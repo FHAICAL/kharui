@@ -791,7 +791,7 @@ async function resolveAndPlay(resumeAt = 0) {
   const v = $('#v'); if (!v || !watchCtx) return;
   const { id, cat, ep, definition } = watchCtx;
   $('#playErr').innerHTML = '';
-  const r = await llkRequest(PLAY_FULL, { params: { id, category: cat, episodeId: ep.id, definition } });
+  const r = await llkRequest(PLAY_FULL, { params: { contentId: id, category: cat, episodeId: ep.id, definition } });
   const p = r.data;
   if (!p || !p.mediaUrl) {
     $('#playErr').innerHTML = `<div class="err-box">Gagal mengambil stream (${esc(r.code || r.error || 'tidak diketahui')}). <button class="btn sm" onclick="window.__retryPlay()">Coba Lagi</button></div>`;
