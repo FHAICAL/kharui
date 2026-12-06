@@ -799,7 +799,7 @@ async function resolveAndPlay(resumeAt = 0) {
   }
   watchCtx.play = p;
   const badge = $('#fullBadge');
-  if (badge) badge.innerHTML = p.businessType === 4
+  if (badge) badge.innerHTML = (p.businessType === 4 || !p.freeDuration)
     ? `<span class="badge full">✓ Episode Penuh · ${fmtDur(p.totalDuration)}</span>`
     : `<span class="badge warn">Pratinjau terbatas ${p.freeDuration ? '(' + p.freeDuration + ' detik)' : ''}</span>`;
   // menu kualitas dari respons (bukan dari currentDefinition yang tidak akurat)
@@ -823,20 +823,34 @@ async function resolveAndPlay(resumeAt = 0) {
   }
 }
 window.__retryPlay = () => resolveAndPlay($('#v') ? $('#v').currentTime || 0 : 0);
+const LLK_RELAY = 'https://kharui-relay.haikal-fikrian.workers.dev';
+const llkHlsProxy = (u) => LLK_RELAY + '/hls?u=' + encodeURIComponent(u) + '&o=&r=';
 function attachStream(url, resumeAt = 0) {
   const v = $('#v'); if (!v) return;
   stopWatchHlsOnly();
   const seekOnce = () => { if (resumeAt > 0) { try { v.currentTime = resumeAt; } catch (e) {} } };
   if (window.Hls && Hls.isSupported()) {
-    hls = new Hls({ enableWorker: true });
-    hls.loadSource(url);
-    hls.attachMedia(v);
-    hls.on(Hls.Events.MANIFEST_PARSED, () => { if (resumeAt) seekOnce(); v.play().catch(() => {}); });
-    hls.on(Hls.Events.ERROR, (_e, data) => {
-      if (data && data.fatal) $('#playErr').innerHTML = `<div class="err-box">Pemutaran terganggu (${esc(data.details || 'error')}). URL stream mungkin kedaluwarsa. <button class="btn sm" onclick="window.__retryPlay()">Muat Ulang Stream</button></div>`;
-    });
+    // Jalur utama lewat relay sendiri: CDN Loklok tidak selalu terjangkau
+    // langsung dari jaringan seluler/WiFi Indonesia (manifestLoadError).
+    // Relay meneruskan manifest + segmen via Cloudflare. Bila relay yang
+    // gagal fatal, satu kali fallback ke URL langsung sebelum menyerah.
+    const proxied = llkHlsProxy(url);
+    let fellBack = false;
+    const startHls = (src) => {
+      stopWatchHlsOnly();
+      hls = new Hls({ enableWorker: true });
+      hls.loadSource(src);
+      hls.attachMedia(v);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => { if (resumeAt) seekOnce(); v.play().catch(() => {}); });
+      hls.on(Hls.Events.ERROR, (_e, data) => {
+        if (!data || !data.fatal) return;
+        if (!fellBack && src === proxied) { fellBack = true; startHls(url); return; }
+        $('#playErr').innerHTML = `<div class="err-box">Pemutaran terganggu (${esc(data.details || 'error')}). URL stream mungkin kedaluwarsa. <button class="btn sm" onclick="window.__retryPlay()">Muat Ulang Stream</button></div>`;
+      });
+    };
+    startHls(proxied);
   } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
-    v.src = url;
+    v.src = llkHlsProxy(url);
     v.addEventListener('loadedmetadata', seekOnce, { once: true });
     v.play().catch(() => {});
   }
@@ -858,7 +872,8 @@ async function setSubtitle(val) {
   try {
     let vtt = subCache.get(sub.subtitlingUrl);
     if (!vtt) {
-      const resp = await fetch(sub.subtitlingUrl);
+      let resp = await fetch(LLK_RELAY + '/?u=' + encodeURIComponent(sub.subtitlingUrl)).catch(() => null);
+      if (!resp || !resp.ok) resp = await fetch(sub.subtitlingUrl);
       vtt = srtToVtt(await resp.text());
       subCache.set(sub.subtitlingUrl, vtt);
     }
