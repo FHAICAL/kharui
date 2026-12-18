@@ -440,6 +440,13 @@ async function llkRequest(path, opts = {}) {
           try { d = JSON.parse(aesEcbDecryptToString(d, key)); }
           catch (e) { last = { http: r.status, error: 'decrypt_failed' }; continue; }
         }
+        // 00000 with empty data is a sick gateway, not a missing title —
+        // keep rotating hosts instead of accepting "success" with nothing.
+        // Arrays are exempt: an empty list is a legitimate result
+        // (e.g. a browse filter with zero titles) and must not burn retries.
+        const isEmpty = d === null || d === undefined ||
+          (typeof d === 'object' && !Array.isArray(d) && Object.keys(d).length === 0);
+        if (isEmpty) { last = { http: r.status, code: '00000', empty: true }; continue; }
         return { http: r.status, data: d };
       }
       last = { http: r.status, code: j && j.code, msg: j && j.msg };
@@ -679,7 +686,11 @@ async function viewTitle(id, cat) {
   const r = await llkRequest('/cms/web/movieDrama/get', { params: { id, category: cat } });
   const d = r.data;
   if (!d) {
-    app.innerHTML = `<div class="empty"><b>Judul tidak ditemukan</b>${esc(r.msg || r.code || 'Konten ini sudah tidak tersedia di katalog.')}</div>`;
+    if (r.empty) {
+      app.innerHTML = `<div class="empty"><b>Server Loklok sedang tidak menjawab</b>Detail judul ini kosong dari semua server — kemungkinan gangguan sesaat, bukan judul yang dihapus. <button onclick="location.reload()">Muat ulang</button></div>`;
+    } else {
+      app.innerHTML = `<div class="empty"><b>Judul tidak ditemukan</b>${esc(r.msg || r.code || 'Konten ini sudah tidak tersedia di katalog.')}</div>`;
+    }
     return;
   }
   currentDetail = d;
